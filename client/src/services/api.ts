@@ -1,47 +1,42 @@
 /**
  * ===============================================================================
- * FILE: frontend/src/services/api.ts
- * MODULE: Centralized REST API Service Client
- * 
- * WHAT THIS FILE DOES:
- * --------------------
- * This module is the single source of truth for all network communication
- * between the Next.js React frontend and the FastAPI Python backend.
- * 
- * WHY WE USE A DEDICATED API CLIENT LAYER:
- * -----------------------------------------
- * 1. Separation of Concerns: UI components (Navbar, ChatWindow, RepoInput) stay
- *    focused purely on presentation and state, while networking and serialization
- *    logic live exclusively here.
- * 2. End-to-End Type Safety: TypeScript interfaces defined here mirror the backend's
- *    Pydantic models (IndexRepoRequest, QueryCodebaseRequest, etc.), catching schema
- *    mismatches at compile time rather than crashing at runtime.
- * 3. Centralized Base URL & Error Handling: If the backend port or domain changes,
- *    we update `API_BASE_URL` in this single file. All network errors are intercepted
- *    and converted into readable error messages.
+ * FILE: client/src/services/api.ts
+ * MODULE: Centralized REST API Service Client (with JWT Auth & Per-Repo RBAC)
  * ===============================================================================
  */
 
-// Central backend URL: defaults to localhost:8000 for local development,
 const rawUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const API_BASE_URL = rawUrl.trim().replace(/\/+$/, "");
 
-if (typeof window !== "undefined") {
-  console.log("[Code Query AI] Backend Target URL:", API_BASE_URL);
+const TOKEN_KEY = "rqa_auth_token";
+const USER_KEY = "rqa_auth_user";
+
+export interface AuthUser {
+  id: string;
+  email: string;
 }
 
-// =============================================================================
-// TypeScript Interfaces (Data Contracts mirroring FastAPI Pydantic Models)
-// =============================================================================
+export interface AuthResponse {
+  token: string;
+  user: AuthUser;
+}
 
 export interface HealthResponse {
   status: string;
   service: string;
 }
 
+export type RepoRole = "owner" | "editor" | "viewer";
+export type RepoVisibility = "private" | "public";
+
 export interface RepoMetadata {
+  repo_id: string;
   repo_name: string;
   repo_url: string;
+  owner_id: string;
+  owner_email?: string;
+  visibility: RepoVisibility;
+  role: RepoRole;
   total_chunks: number;
   indexed_at: string;
 }
@@ -51,8 +46,18 @@ export interface RepoListResponse {
   repositories: RepoMetadata[];
 }
 
+export interface RepoShare {
+  repo_id: string;
+  user_id: string;
+  email: string;
+  role: "viewer" | "editor";
+  created_at: string;
+}
+
 export interface IndexStats {
+  repo_id: string;
   repo_name: string;
+  visibility?: RepoVisibility;
   total_chunks: number;
   duration_seconds?: number;
 }
@@ -83,6 +88,7 @@ export interface Citation {
 }
 
 export interface QueryResponse {
+  repo_id: string;
   repo_name: string;
   question: string;
   strict_mode: boolean;
@@ -92,23 +98,61 @@ export interface QueryResponse {
 }
 
 // =============================================================================
-// Helper Function: Unified Fetch Handler
+// Auth Storage Helpers
+// =============================================================================
+
+export function getStoredToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function getStoredUser(): AuthUser | null {
+  if (typeof window === "undefined") return null;
+  const raw = localStorage.getItem(USER_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as AuthUser;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAuth(token: string, user: AuthUser): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(TOKEN_KEY, token);
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
+
+export function clearStoredAuth(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+}
+
+// =============================================================================
+// Unified Fetch Handler
 // =============================================================================
 
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
+  const token = getStoredToken();
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(options?.headers as Record<string, string> | undefined),
+  };
+
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
 
   try {
     const response = await fetch(url, {
-      headers: {
-        "Content-Type": "application/json",
-        ...options?.headers,
-      },
       ...options,
+      headers,
     });
 
     if (!response.ok) {
-      // Attempt to extract the FastAPI error detail if provided
       let errorMessage = `HTTP Error ${response.status}: ${response.statusText}`;
       try {
         const errorData = await response.json();
@@ -116,7 +160,7 @@ async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
           errorMessage = errorData.detail;
         }
       } catch {
-        // Response was not JSON, fallback to default status text
+        // Fallback to status text
       }
       throw new Error(errorMessage);
     }
@@ -131,25 +175,45 @@ async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
 }
 
 // =============================================================================
-// Public API Methods
+// Auth API Methods
 // =============================================================================
 
-/**
- * 1. Health Check
- * Polls the backend status to confirm connectivity and display the live status dot.
- */
-export async function checkHealth(): Promise<HealthResponse> {
-  return request<HealthResponse>("/api/health", {
+export async function registerUser(email: string, password: string): Promise<AuthResponse> {
+  const res = await request<AuthResponse>("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+  setStoredAuth(res.token, res.user);
+  return res;
+}
+
+export async function loginUser(email: string, password: string): Promise<AuthResponse> {
+  const res = await request<AuthResponse>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+  setStoredAuth(res.token, res.user);
+  return res;
+}
+
+export async function getMe(): Promise<{ user: AuthUser }> {
+  return request<{ user: AuthUser }>("/api/auth/me", {
     method: "GET",
-    // Do not cache health check results
     cache: "no-store",
   });
 }
 
-/**
- * 2. Get Indexed Repositories
- * Fetches the list of all indexed repositories stored in SQLite to populate the dropdown.
- */
+// =============================================================================
+// Repository & RBAC API Methods
+// =============================================================================
+
+export async function checkHealth(): Promise<HealthResponse> {
+  return request<HealthResponse>("/api/health", {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
 export async function getRepositories(): Promise<RepoListResponse> {
   return request<RepoListResponse>("/api/repos", {
     method: "GET",
@@ -157,23 +221,65 @@ export async function getRepositories(): Promise<RepoListResponse> {
   });
 }
 
-/**
- * 3. Index New Repository
- * Sends a public GitHub URL to clone, parse AST, embed with ONNX, and index into ChromaDB.
- */
-export async function indexRepository(repoUrl: string): Promise<IndexResponse> {
+export async function indexRepository(
+  repoUrl: string,
+  visibility: RepoVisibility = "private",
+  repoId?: string
+): Promise<IndexResponse> {
   return request<IndexResponse>("/api/index", {
     method: "POST",
-    body: JSON.stringify({ repo_url: repoUrl }),
+    body: JSON.stringify({
+      repo_url: repoUrl,
+      visibility,
+      repo_id: repoId,
+    }),
   });
 }
 
-/**
- * 4. Query Codebase Intelligence
- * Sends a natural language question + strict mode flag to retrieve citations & generate an answer.
- */
+export async function updateRepoVisibility(
+  repoId: string,
+  visibility: RepoVisibility
+): Promise<{ repo_id: string; visibility: RepoVisibility }> {
+  return request(`/api/repos/${encodeURIComponent(repoId)}/visibility`, {
+    method: "PATCH",
+    body: JSON.stringify({ visibility }),
+  });
+}
+
+export async function getRepoShares(
+  repoId: string
+): Promise<{ repo_id: string; shares: RepoShare[] }> {
+  return request(`/api/repos/${encodeURIComponent(repoId)}/shares`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export async function shareRepo(
+  repoId: string,
+  email: string,
+  role: "viewer" | "editor"
+): Promise<RepoShare> {
+  return request(`/api/repos/${encodeURIComponent(repoId)}/shares`, {
+    method: "POST",
+    body: JSON.stringify({ email, role }),
+  });
+}
+
+export async function revokeRepoShare(repoId: string, userId: string): Promise<void> {
+  await request(`/api/repos/${encodeURIComponent(repoId)}/shares/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function deleteRepo(repoId: string): Promise<void> {
+  await request(`/api/repos/${encodeURIComponent(repoId)}`, {
+    method: "DELETE",
+  });
+}
+
 export async function queryCodebase(
-  repoName: string,
+  repoId: string,
   question: string,
   strictMode: boolean = false,
   topK: number = 5
@@ -181,8 +287,8 @@ export async function queryCodebase(
   return request<QueryResponse>("/api/query", {
     method: "POST",
     body: JSON.stringify({
-      repo_name: repoName,
-      question: question,
+      repo_id: repoId,
+      question,
       strict_mode: strictMode,
       top_k: topK,
     }),

@@ -29,20 +29,29 @@ import React, { useState, useEffect, useCallback } from "react";
 import Navbar from "../components/Navbar";
 import Sidebar from "../components/Sidebar";
 import TechStackModal from "../components/TechStackModal";
+import AuthModal from "../components/AuthModal";
+import ShareRepoModal from "../components/ShareRepoModal";
 import RepoInput from "../components/RepoInput";
 import ChatWindow, { ChatMessage } from "../components/ChatWindow";
 import {
+  AuthUser,
   checkHealth,
+  clearStoredAuth,
+  deleteRepo,
+  getMe,
   getRepositories,
+  getStoredToken,
+  getStoredUser,
   queryCodebase,
   RepoMetadata,
 } from "../services/api";
 
 export default function Home() {
   // Global State
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [isBackendOnline, setIsBackendOnline] = useState<boolean | null>(null);
   const [repositories, setRepositories] = useState<RepoMetadata[]>([]);
-  const [selectedRepo, setSelectedRepo] = useState<string>("");
+  const [selectedRepoId, setSelectedRepoId] = useState<string>("");
   const [strictMode, setStrictMode] = useState<boolean>(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isQuerying, setIsQuerying] = useState<boolean>(false);
@@ -51,6 +60,8 @@ export default function Home() {
   // Navigation Drawers & Modals
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [isTechStackOpen, setIsTechStackOpen] = useState<boolean>(false);
+  const [isAuthOpen, setIsAuthOpen] = useState<boolean>(false);
+  const [sharingRepo, setSharingRepo] = useState<RepoMetadata | null>(null);
 
   // 1. Check Backend Health on Mount & periodically
   const verifyBackendHealth = useCallback(async () => {
@@ -62,28 +73,45 @@ export default function Home() {
     }
   }, []);
 
-  // 2. Fetch Indexed Repositories from SQLite
-  const loadRepositories = useCallback(async (autoSelectLatest?: string) => {
+  // 2. Fetch Accessible Repositories from SQLite
+  const loadRepositories = useCallback(async (autoSelectRepoId?: string) => {
     setIsLoadingRepos(true);
     try {
       const response = await getRepositories();
       setRepositories(response.repositories);
 
-      if (autoSelectLatest) {
-        setSelectedRepo(autoSelectLatest);
-      } else if (response.repositories.length > 0 && !selectedRepo) {
-        // Default to the first indexed repo
-        setSelectedRepo(response.repositories[0].repo_name);
+      if (autoSelectRepoId) {
+        setSelectedRepoId(autoSelectRepoId);
+      } else if (response.repositories.length > 0) {
+        setSelectedRepoId((prev) =>
+          response.repositories.some((r) => r.repo_id === prev)
+            ? prev
+            : response.repositories[0].repo_id
+        );
+      } else {
+        setSelectedRepoId("");
       }
     } catch (err) {
       console.error("Failed to load repositories:", err);
     } finally {
       setIsLoadingRepos(false);
     }
-  }, [selectedRepo]);
+  }, []);
 
-  // Initial load
+  // Initial load: restore session if token exists
   useEffect(() => {
+    const token = getStoredToken();
+    const cachedUser = getStoredUser();
+    if (token && cachedUser) {
+      setUser(cachedUser);
+      getMe()
+        .then((res) => setUser(res.user))
+        .catch(() => {
+          clearStoredAuth();
+          setUser(null);
+        });
+    }
+
     verifyBackendHealth();
     loadRepositories();
 
@@ -92,17 +120,37 @@ export default function Home() {
     return () => clearInterval(interval);
   }, [verifyBackendHealth, loadRepositories]);
 
+  const handleAuthSuccess = (authedUser: AuthUser) => {
+    setUser(authedUser);
+    loadRepositories();
+  };
+
+  const handleLogout = () => {
+    clearStoredAuth();
+    setUser(null);
+    setMessages([]);
+    loadRepositories();
+  };
+
   // Callback when a new repo is indexed in RepoInput
-  const handleIndexComplete = (newRepoName: string) => {
-    loadRepositories(newRepoName);
-    setSelectedRepo(newRepoName);
-    // Smoothly reveal the 3-bar drawer so user sees the newly indexed repository
+  const handleIndexComplete = (newRepoId: string) => {
+    loadRepositories(newRepoId);
+    setSelectedRepoId(newRepoId);
     setIsSidebarOpen(true);
+  };
+
+  const handleDeleteRepo = async (repoId: string) => {
+    try {
+      await deleteRepo(repoId);
+      await loadRepositories();
+    } catch (err) {
+      console.error("Failed to delete repository:", err);
+    }
   };
 
   // Callback when the user sends a question in ChatWindow
   const handleSendMessage = async (question: string) => {
-    if (!selectedRepo) return;
+    if (!selectedRepoId) return;
 
     const userMessageId = `user-${Date.now()}`;
     const userTimestamp = new Date().toLocaleTimeString([], {
@@ -122,7 +170,7 @@ export default function Home() {
     setIsQuerying(true);
 
     try {
-      const result = await queryCodebase(selectedRepo, question, strictMode, 8);
+      const result = await queryCodebase(selectedRepoId, question, strictMode, 8);
 
       const assistantMsg: ChatMessage = {
         id: `assistant-${Date.now()}`,
@@ -155,7 +203,8 @@ export default function Home() {
     }
   };
 
-  const activeRepoMeta = repositories.find((r) => r.repo_name === selectedRepo);
+  const activeRepoMeta = repositories.find((r) => r.repo_id === selectedRepoId);
+  const selectedRepoName = activeRepoMeta?.repo_name || "";
 
   return (
     <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col selection:bg-cyan-500/30 selection:text-cyan-200">
@@ -167,6 +216,9 @@ export default function Home() {
         strictMode={strictMode}
         onToggleStrictMode={setStrictMode}
         isQuerying={isQuerying}
+        user={user}
+        onOpenAuth={() => setIsAuthOpen(true)}
+        onLogout={handleLogout}
       />
 
       {/* 3-Bar Slide-Out Pull Window (Drawer) */}
@@ -174,8 +226,10 @@ export default function Home() {
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         repositories={repositories}
-        selectedRepo={selectedRepo}
-        onSelectRepo={setSelectedRepo}
+        selectedRepoId={selectedRepoId}
+        onSelectRepo={setSelectedRepoId}
+        onShareRepo={(repo) => setSharingRepo(repo)}
+        onDeleteRepo={handleDeleteRepo}
         isLoading={isLoadingRepos}
       />
 
@@ -183,6 +237,20 @@ export default function Home() {
       <TechStackModal
         isOpen={isTechStackOpen}
         onClose={() => setIsTechStackOpen(false)}
+      />
+
+      {/* Auth Modal */}
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => setIsAuthOpen(false)}
+        onAuthSuccess={handleAuthSuccess}
+      />
+
+      {/* Per-Repo Share & RBAC Modal */}
+      <ShareRepoModal
+        repo={sharingRepo}
+        onClose={() => setSharingRepo(null)}
+        onUpdated={() => loadRepositories()}
       />
 
       {/* Main Content Dashboard: Centered, Focused Developer Layout */}
@@ -197,7 +265,7 @@ export default function Home() {
                 <p className="text-xs text-amber-700 dark:text-amber-400/80 mt-0.5">
                   Ensure the server is running by executing:{" "}
                   <code className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-900 font-mono text-zinc-800 dark:text-zinc-200">
-                    python backend/main.py
+                    python server/main.py
                   </code>
                 </p>
               </div>
@@ -213,22 +281,40 @@ export default function Home() {
 
         {/* 1. Centered Hero Link Pasting Space (Covers Major Width) */}
         <section className="w-full">
-          <RepoInput onIndexComplete={handleIndexComplete} />
+          <RepoInput
+            onIndexComplete={handleIndexComplete}
+            isAuthenticated={Boolean(user)}
+            onRequireAuth={() => setIsAuthOpen(true)}
+          />
         </section>
 
         {/* 2. Active Repository Status Strip */}
         <section className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white dark:bg-zinc-900/40 border border-zinc-200 dark:border-zinc-800 shadow-sm text-sm">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="text-zinc-600 dark:text-zinc-400 font-medium">Target Codebase:</span>
-            {selectedRepo ? (
+            {selectedRepoName ? (
               <div className="flex items-center gap-2.5 truncate">
                 <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate font-mono text-sm sm:text-base">
-                  {selectedRepo}
+                  {selectedRepoName}
                 </span>
                 {activeRepoMeta && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 font-mono text-xs font-medium hidden sm:inline">
-                    {activeRepoMeta.total_chunks} chunks
-                  </span>
+                  <>
+                    <span className="px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 font-mono text-xs font-medium hidden sm:inline">
+                      {activeRepoMeta.total_chunks} chunks
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 uppercase text-[10px] font-semibold">
+                      {activeRepoMeta.role} · {activeRepoMeta.visibility}
+                    </span>
+                    {activeRepoMeta.role === "owner" && (
+                      <button
+                        type="button"
+                        onClick={() => setSharingRepo(activeRepoMeta)}
+                        className="text-xs font-semibold text-cyan-600 dark:text-cyan-400 hover:underline"
+                      >
+                        Share
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             ) : (
@@ -264,7 +350,7 @@ export default function Home() {
             messages={messages}
             onSendMessage={handleSendMessage}
             isLoading={isQuerying}
-            selectedRepo={selectedRepo}
+            selectedRepo={selectedRepoName}
             strictMode={strictMode}
           />
         </section>

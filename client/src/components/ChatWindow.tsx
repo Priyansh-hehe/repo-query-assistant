@@ -24,6 +24,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import CitationCard from "./CitationCard";
+import MarkdownRenderer from "./MarkdownRenderer";
 import { Citation } from "../services/api";
 
 export interface ChatMessage {
@@ -161,13 +162,15 @@ export default function ChatWindow({
               <div
                 className={`max-w-[90%] sm:max-w-[85%] rounded-2xl p-4 sm:p-5 text-sm sm:text-base leading-relaxed ${
                   msg.sender === "user"
-                    ? "bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-md shadow-cyan-600/10"
+                    ? "bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-md shadow-cyan-600/10 whitespace-pre-wrap font-sans"
                     : "bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/90 text-black dark:text-white shadow-sm"
                 }`}
               >
-                <div className="whitespace-pre-wrap font-sans text-sm sm:text-base leading-relaxed">
-                  {msg.text}
-                </div>
+                {msg.sender === "user" ? (
+                  <div className="font-sans text-sm sm:text-base leading-relaxed">{msg.text}</div>
+                ) : (
+                  <MarkdownRenderer content={msg.text} />
+                )}
 
                 {/* Grounded Citations Drawer */}
                 {msg.citations && msg.citations.length > 0 && (

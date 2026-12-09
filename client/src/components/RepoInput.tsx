@@ -24,20 +24,32 @@
 "use client";
 
 import React, { useState } from "react";
-import { indexRepository, IndexStats } from "../services/api";
+import { indexRepository, IndexStats, RepoVisibility } from "../services/api";
 
 interface RepoInputProps {
-  onIndexComplete: (newRepoName: string) => void;
+  onIndexComplete: (newRepoId: string, newRepoName: string) => void;
+  isAuthenticated: boolean;
+  onRequireAuth: () => void;
 }
 
-export default function RepoInput({ onIndexComplete }: RepoInputProps) {
+export default function RepoInput({
+  onIndexComplete,
+  isAuthenticated,
+  onRequireAuth,
+}: RepoInputProps) {
   const [repoUrl, setRepoUrl] = useState("");
+  const [visibility, setVisibility] = useState<RepoVisibility>("private");
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [latestStats, setLatestStats] = useState<IndexStats | null>(null);
 
   const handleIndexSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAuthenticated) {
+      onRequireAuth();
+      return;
+    }
+
     const cleanUrl = repoUrl.trim();
 
     if (!cleanUrl) {
@@ -55,10 +67,10 @@ export default function RepoInput({ onIndexComplete }: RepoInputProps) {
     setLatestStats(null);
 
     try {
-      const response = await indexRepository(cleanUrl);
+      const response = await indexRepository(cleanUrl, visibility);
       setLatestStats(response.stats);
       setRepoUrl("");
-      onIndexComplete(response.stats.repo_name);
+      onIndexComplete(response.stats.repo_id, response.stats.repo_name);
     } catch (err: unknown) {
       if (err instanceof Error) {
         setErrorMessage(err.message);
@@ -101,6 +113,17 @@ export default function RepoInput({ onIndexComplete }: RepoInputProps) {
               className="w-full pl-12 pr-4 py-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder-zinc-500 dark:placeholder-zinc-400 text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500 font-normal"
             />
           </div>
+
+          <select
+            value={visibility}
+            onChange={(e) => setVisibility(e.target.value as RepoVisibility)}
+            disabled={isLoading}
+            aria-label="Repository visibility"
+            className="px-3 py-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+          >
+            <option value="private">Private</option>
+            <option value="public">Public</option>
+          </select>
 
           <button
             type="submit"

@@ -21,6 +21,7 @@
 import React from "react";
 import ThemeToggle from "./ThemeToggle";
 import StrictToggle from "./StrictToggle";
+import { AuthUser } from "../services/api";
 
 interface NavbarProps {
   isBackendOnline: boolean | null;
@@ -29,6 +30,9 @@ interface NavbarProps {
   strictMode: boolean;
   onToggleStrictMode: (val: boolean) => void;
   isQuerying?: boolean;
+  user: AuthUser | null;
+  onOpenAuth: () => void;
+  onLogout: () => void;
 }
 
 export default function Navbar({
@@ -38,6 +42,9 @@ export default function Navbar({
   strictMode,
   onToggleStrictMode,
   isQuerying = false,
+  user,
+  onOpenAuth,
+  onLogout,
 }: NavbarProps) {
   return (
     <header className="sticky top-0 z-40 w-full border-b border-zinc-200 dark:border-zinc-800 bg-white/80 dark:bg-zinc-950/80 backdrop-blur-md">
@@ -108,6 +115,33 @@ export default function Navbar({
 
           {/* Dark / Light Theme Toggle */}
           <ThemeToggle />
+
+          {/* Auth Controls */}
+          {user ? (
+            <div className="flex items-center gap-2">
+              <span
+                title={user.email}
+                className="hidden md:inline-block max-w-[140px] truncate text-xs font-medium text-zinc-600 dark:text-zinc-300 px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
+              >
+                {user.email}
+              </span>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="px-3 py-1.5 rounded-full text-xs font-semibold bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 transition-colors"
+              >
+                Sign Out
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white transition-colors shadow-xs"
+            >
+              Sign In
+            </button>
+          )}
 
           {/* Minimal Connectivity Status Indicator (No "FastAPI Online" text) */}
           <div
