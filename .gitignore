@@ -9,12 +9,12 @@
 .env.*
 *.env
 !.env.example
-backend/.env
-frontend/.env
-frontend/.env.local
-frontend/.env.development.local
-frontend/.env.test.local
-frontend/.env.production.local
+server/.env
+client/.env
+client/.env.local
+client/.env.development.local
+client/.env.test.local
+client/.env.production.local
 
 # -------------------------------------------------------------------------------
 # 2. AI Assistant, Agents & IDE Tooling Junk
@@ -31,17 +31,17 @@ PROJECT_KNOWLEDGE_HANDOFF.md
 # 3. Local RAG Storage & Cloned Codebases (Heavy Data)
 # -------------------------------------------------------------------------------
 # Ignore all downloaded GitHub repositories (cloned for AST parsing)
-backend/data/repos/*
-!backend/data/repos/.gitkeep
+server/data/repos/*
+!server/data/repos/.gitkeep
 
 # Ignore ChromaDB vector store binaries, parquet indexes & SQLite databases
-backend/data/chroma_db/*
-!backend/data/chroma_db/.gitkeep
+server/data/chroma_db/*
+!server/data/chroma_db/.gitkeep
 
 # Ignore SQLite relational database files
-backend/data/*.db
-backend/data/*.sqlite
-backend/data/*.sqlite3
+server/data/*.db
+server/data/*.sqlite
+server/data/*.sqlite3
 *.db-journal
 
 # -------------------------------------------------------------------------------

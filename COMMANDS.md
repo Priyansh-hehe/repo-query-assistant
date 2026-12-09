@@ -1,4 +1,4 @@
-# 🚀 Project Commands & Run Cheat Sheet
+# 🚀 Project Commands
 
 This document compiles all primary commands used to run, test, develop, and deploy the **Intelligent Code Query Engine**.
 
@@ -7,14 +7,14 @@ This document compiles all primary commands used to run, test, develop, and depl
 ## 1. Quick Start (Running the Application Locally)
 
 ### A. Run Backend (FastAPI)
-Open a terminal in the project root (`c:\Disk D\Codes\project-2`):
+Open a terminal in the project root (`c:\Disk D\Codes\repo-query-assistant`):
 
 ```powershell
 # 1. Activate the Virtual Environment (PowerShell)
 .venv\Scripts\Activate.ps1
 
 # 2. Run the FastAPI Server (Port 8000)
-python backend/main.py
+python server/main.py
 ```
 > Server runs at: `http://localhost:8000` (API Docs at `http://localhost:8000/docs`)
 
@@ -24,8 +24,8 @@ python backend/main.py
 Open a second terminal in the project root:
 
 ```powershell
-# 1. Navigate to frontend directory
-cd frontend
+# 1. Navigate to client directory
+cd client
 
 # 2. Start Next.js Development Server (Port 3000)
 npm run dev
@@ -55,8 +55,8 @@ source .venv/Scripts/activate
 # Deactivate venv
 deactivate
 
-# Install / Update backend dependencies inside venv
-python -m pip install -r backend/requirements.txt
+# Install / Update server dependencies inside venv
+python -m pip install -r server/requirements.txt
 ```
 
 ---
@@ -67,30 +67,30 @@ Run these from the project root with `(.venv)` activated:
 
 ```powershell
 # 1. Test Ingestion & Git Repository Cloning
-python backend/test_clone.py
+python server/test_clone.py
 
 # 2. Test Tree-sitter AST Parsing & Chunking
-python backend/test_parser.py
+python server/test_parser.py
 
 # 3. Test ONNX Embeddings & ChromaDB Indexing
-python backend/test_indexer.py
+python server/test_indexer.py
 
 # 4. Test Google Gemini API Connection & Models
-python backend/test_gemini.py
-python backend/check_models.py
+python server/test_gemini.py
+python server/check_models.py
 
 # 5. Test Full GraphRAG Retrieval & Citations
-python backend/test_rag.py
+python server/test_rag.py
 
 # 6. Pre-download ChromaDB ONNX model (useful before deployment)
-python backend/download_model.py
+python server/download_model.py
 ```
 
 ---
 
 ## 4. Frontend Commands
 
-Run these inside the `frontend/` directory (`cd frontend`):
+Run these inside the `client/` directory (`cd client`):
 
 ```powershell
 # Install Node dependencies
@@ -114,7 +114,7 @@ npm run lint
 ## 5. Deployment Commands & Configurations
 
 ### A. Render (Backend Deployment)
-* **Root Directory**: `backend` (or leave root and configure paths)
+* **Root Directory**: `server` (or leave root and configure paths)
 * **Build Command**:
   ```bash
   pip install -r requirements.txt && python download_model.py
@@ -128,7 +128,7 @@ npm run lint
   * `PYTHON_VERSION`: `3.11.9` (or `3.12.0`)
 
 ### B. Vercel (Frontend Deployment)
-* **Root Directory**: `frontend`
+* **Root Directory**: `client`
 * **Framework Preset**: `Next.js`
 * **Environment Variables**:
   * `NEXT_PUBLIC_API_URL`: `https://<your-render-backend-url>.onrender.com`

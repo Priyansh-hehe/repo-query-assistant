@@ -27,6 +27,7 @@ WHY THIS ARCHITECTURE IS SUPERIOR:
 import re
 import time
 import gc
+import uuid
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
@@ -42,6 +43,7 @@ from src.ingestion import clone_repository, discover_code_files, parse_repo_name
 from src.parser import parse_file_ast, chunk_file
 from src.db import (
     init_db,
+    get_user_owned_repo_by_name,
     register_or_update_repo,
     clear_repo_cache,
     record_dependencies,
@@ -62,22 +64,30 @@ def get_local_embedding_function():
     return embedding_functions.DefaultEmbeddingFunction()
 
 
-def sanitize_collection_name(repo_name: str) -> str:
+def sanitize_collection_name(repo_id: str) -> str:
     """
     ChromaDB collection names must be 3-63 chars, alphanumeric with hyphens/underscores.
     """
-    cleaned = re.sub(r"[^a-zA-Z0-9_-]", "_", repo_name)
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]", "_", repo_id)
     cleaned = cleaned[:50]
     return f"repo_{cleaned}"
 
 
-def get_or_create_collection(repo_name: str):
+def delete_repo_collection(repo_id: str):
+    """Deletes a repository's ChromaDB collection if it exists."""
+    try:
+        get_chroma_client().delete_collection(name=sanitize_collection_name(repo_id))
+    except Exception:
+        pass
+
+
+def get_or_create_collection(repo_id: str):
     """
     Gets or creates a ChromaDB collection using the local ONNX embedding model
     with cosine distance similarity.
     """
     client = get_chroma_client()
-    collection_name = sanitize_collection_name(repo_name)
+    collection_name = sanitize_collection_name(repo_id)
     embedding_fn = get_local_embedding_function()
 
     return client.get_or_create_collection(
@@ -87,7 +97,13 @@ def get_or_create_collection(repo_name: str):
     )
 
 
-def index_repository(repo_url: str, progress_callback=None) -> Dict[str, Any]:
+def index_repository(
+    repo_url: str,
+    owner_id: str = "legacy",
+    visibility: str = "private",
+    repo_id: Optional[str] = None,
+    progress_callback=None,
+) -> Dict[str, Any]:
     """
     End-to-end Local Indexing Pipeline:
     1. Shallow clone repo locally (Git)
@@ -99,11 +115,21 @@ def index_repository(repo_url: str, progress_callback=None) -> Dict[str, Any]:
     init_db()
     start_time = time.time()
 
-    # Step 1: Ingestion
+    # Step 1: Ingestion (scoped per owner_id on disk)
     repo_name = parse_repo_name_from_url(repo_url)
+    if not repo_id:
+        existing = get_user_owned_repo_by_name(owner_id, repo_name)
+        if existing:
+            repo_id = existing["repo_id"]
+            visibility = existing.get("visibility", visibility)
+        else:
+            repo_id = f"{owner_id[:8]}_{uuid.uuid4().hex[:8]}"
+
     if progress_callback:
         progress_callback(f"Cloning {repo_url}...")
-    repo_path = clone_repository(repo_url, REPOS_DIR)
+    owner_repos_dir = REPOS_DIR / owner_id
+    owner_repos_dir.mkdir(parents=True, exist_ok=True)
+    repo_path = clone_repository(repo_url, owner_repos_dir)
 
     # Step 2: Discovery
     if progress_callback:
@@ -133,17 +159,14 @@ def index_repository(repo_url: str, progress_callback=None) -> Dict[str, Any]:
 
     # Step 4 & 5: Local ONNX Embedding & ChromaDB Storage
     # Reset collection so re-indexing is completely fresh without stale or orphan chunks
-    try:
-        get_chroma_client().delete_collection(name=sanitize_collection_name(repo_name))
-    except Exception:
-        pass
-    collection = get_or_create_collection(repo_name)
+    delete_repo_collection(repo_id)
+    collection = get_or_create_collection(repo_id)
     total_chunks = len(all_chunks)
 
     if progress_callback:
         progress_callback(f"Embedding {total_chunks} chunks locally with ONNX (instant, zero rate limits)...")
 
-    # Process in batches of 100 locally
+    # Process in batches of 16 locally
     for i in range(0, total_chunks, EMBEDDING_BATCH_SIZE):
         batch = all_chunks[i:i + EMBEDDING_BATCH_SIZE]
         # Include file path and entity name in embedded text so semantic queries matching
@@ -175,33 +198,38 @@ def index_repository(repo_url: str, progress_callback=None) -> Dict[str, Any]:
 
     # Step 6: Save repo record & AST dependencies in SQLite & invalidate stale query cache
     register_or_update_repo(
+        repo_id=repo_id,
         repo_name=repo_name,
         repo_url=repo_url,
         local_path=str(repo_path),
-        total_chunks=total_chunks
+        owner_id=owner_id,
+        visibility=visibility,
+        total_chunks=total_chunks,
     )
-    clear_repo_dependencies(repo_name)
-    record_dependencies(repo_name, all_dependencies)
-    clear_repo_cache(repo_name)
+    clear_repo_dependencies(repo_id)
+    record_dependencies(repo_id, repo_name, all_dependencies)
+    clear_repo_cache(repo_id)
 
     duration_seconds = round(time.time() - start_time, 2)
 
     return {
+        "repo_id": repo_id,
         "repo_name": repo_name,
         "repo_path": str(repo_path),
+        "visibility": visibility,
         "total_files": len(code_files),
         "total_chunks": total_chunks,
         "total_dependencies": len(all_dependencies),
-        "duration_seconds": duration_seconds
+        "duration_seconds": duration_seconds,
     }
 
 
-def query_similar_chunks(repo_name: str, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
+def query_similar_chunks(repo_id: str, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
     """
     Takes a natural-language question, embeds it with the local ONNX model,
-    and returns the top 5 most semantically similar code chunks from ChromaDB.
+    and returns the top K most semantically similar code chunks from ChromaDB.
     """
-    collection = get_or_create_collection(repo_name)
+    collection = get_or_create_collection(repo_id)
 
     # Query ChromaDB directly using query_texts (embedded locally by ONNX)
     results = collection.query(

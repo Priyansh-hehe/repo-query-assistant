@@ -138,7 +138,7 @@ RESPONSE:
 """
 
 
-def answer_question(repo_name: str, question: str, top_k: int = 5, strict_mode: bool = False) -> Dict[str, Any]:
+def answer_question(repo_id: str, question: str, top_k: int = 5, strict_mode: bool = False) -> Dict[str, Any]:
     """
     Orchestrates the entire RAG pipeline with Intent Routing, GraphRAG, and Citation Attribution:
     1. Validates repo in SQLite
@@ -150,9 +150,12 @@ def answer_question(repo_name: str, question: str, top_k: int = 5, strict_mode: 
     7. Filters citations to only those actually attributed/used in the answer
     """
     # 1. Verify repo exists in SQLite
-    repo = get_repo(repo_name)
+    repo = get_repo(repo_id)
     if not repo:
-        raise ValueError(f"Repository '{repo_name}' is not indexed yet!")
+        raise ValueError(f"Repository '{repo_id}' is not indexed yet!")
+
+    actual_repo_id = repo["repo_id"]
+    repo_name = repo["repo_name"]
 
     client = genai.Client(api_key=GOOGLE_API_KEY)
 
@@ -175,12 +178,12 @@ def answer_question(repo_name: str, question: str, top_k: int = 5, strict_mode: 
             }
 
     # 3. Check Persistent Multi-User SQLite Cache (<1ms lookup, survives page refresh & server restarts)
-    cached_result = get_cached_query(repo_name, question, strict_mode)
+    cached_result = get_cached_query(actual_repo_id, question, strict_mode)
     if cached_result:
         return cached_result
 
     # 4. Retrieve top-K chunks from ChromaDB
-    chunks = query_similar_chunks(repo_name, question, top_k=top_k)
+    chunks = query_similar_chunks(actual_repo_id, question, top_k=top_k)
     if not chunks:
         return {
             "answer": "No relevant code snippets were found in this repository.",
@@ -190,7 +193,7 @@ def answer_question(repo_name: str, question: str, top_k: int = 5, strict_mode: 
     # 5. Enrich chunks with 1-hop AST call graph & dependencies from SQLite (GraphRAG)
     for chunk in chunks:
         chunk["dependencies"] = get_entity_dependencies(
-            repo_name=repo_name,
+            repo_id=actual_repo_id,
             entity_name=chunk["entity_name"],
             file_path=chunk["file_path"]
         )
@@ -243,7 +246,7 @@ def answer_question(repo_name: str, question: str, top_k: int = 5, strict_mode: 
     ]
 
     # 9. Save result into persistent SQLite cache for future users & refreshes!
-    set_cached_query(repo_name, question, strict_mode, answer_text, citations)
+    set_cached_query(actual_repo_id, repo_name, question, strict_mode, answer_text, citations)
 
     return {
         "answer": answer_text,

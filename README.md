@@ -77,7 +77,7 @@ flowchart TD
 ## 📁 Repository Structure
 
 ```text
-├── backend/
+├── server/
 │   ├── data/                 # Local data storage (Git ignored)
 │   │   ├── chroma_db/        # ChromaDB persistent vector database
 │   │   ├── metadata.db       # SQLite DB: repos, cache, code_dependencies
@@ -92,7 +92,7 @@ flowchart TD
 │   ├── main.py               # FastAPI REST server & OpenAPI documentation
 │   └── requirements.txt      # Python dependencies for production deployment
 │
-├── frontend/
+├── client/
 │   ├── src/
 │   │   ├── app/
 │   │   │   ├── layout.tsx    # Root layout, fonts, and dark mode setup
@@ -132,7 +132,7 @@ flowchart TD
 
 1. Open a terminal and navigate to the backend:
    ```bash
-   cd backend
+   cd server
    ```
 
 2. Create a virtual environment and activate it:
@@ -151,7 +151,7 @@ flowchart TD
    pip install -r requirements.txt
    ```
 
-4. Create your `.env` file in the `backend/` folder:
+4. Create your `.env` file in the `server/` folder:
    ```env
    GOOGLE_API_KEY=your_gemini_api_key_here
    ```
@@ -169,7 +169,7 @@ flowchart TD
 
 1. In a new terminal, navigate to the frontend:
    ```bash
-   cd frontend
+   cd client
    ```
 
 2. Install dependencies:
@@ -194,7 +194,7 @@ This project is architected for seamless separation of concerns:
 1. Push this repository to GitHub.
 2. Create a new **Web Service** on [Render](https://render.com).
 3. Settings:
-   - **Root Directory**: `backend`
+   - **Root Directory**: `server`
    - **Runtime**: `Python 3`
    - **Build Command**: `pip install -r requirements.txt`
    - **Start Command**: `uvicorn main:app --host 0.0.0.0 --port $PORT`
@@ -204,7 +204,7 @@ This project is architected for seamless separation of concerns:
 
 ### Frontend on Vercel
 1. Import your GitHub repository on [Vercel](https://vercel.com).
-2. Set the **Root Directory** to `frontend`.
+2. Set the **Root Directory** to `client`.
 3. In **Environment Variables**, add:
    - `NEXT_PUBLIC_API_URL`: `https://code-query-backend.onrender.com`
 4. Click **Deploy**.
